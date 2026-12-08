@@ -111,7 +111,7 @@ jobs:
             curl -fSL -o "core/libs/$f" \
               "https://github.com/${{ github.repository }}/releases/download/obf-runtime/$f" \
             || curl -fSL -o "core/libs/$f" \
-              "https://github.com/NimzzAI/AlyaNav/releases/download/obf-runtime/$f"
+              "https://github.com/PimpinPumpkin/Vela/releases/download/obf-runtime/${f/alya/vela}"
           done
           test "$(stat -c%s core/libs/osmand-java.jar)" -gt 10000000
           test "$(stat -c%s core/libs/osmand-shared-jvm.jar)" -gt 1000000
@@ -170,7 +170,7 @@ jobs:
           f="app/libs/cronet-$v.aar"
           mkdir -p app/libs
           curl -fsSL -o "$f" "https://github.com/${{ github.repository }}/releases/download/cronet-runtime/cronet-$v.aar" \
-          || curl -fsSL -o "$f" "https://github.com/NimzzAI/AlyaNav/releases/download/cronet-runtime/cronet-$v.aar" \
+          || curl -fsSL -o "$f" "https://github.com/PimpinPumpkin/Vela/releases/download/cronet-runtime/cronet-$v.aar" \
           || bash scripts/build-cronet-aar.sh "$v" app/libs
           test "$(stat -c%s "$f")" -gt 10000000
 
@@ -186,7 +186,7 @@ jobs:
           curl -fSL -o app/libs/sherpa-onnx-1.13.3.aar \
             "https://github.com/${{ github.repository }}/releases/download/tts-runtime/sherpa-onnx-1.13.3.aar" \
           || curl -fSL -o app/libs/sherpa-onnx-1.13.3.aar \
-            "https://github.com/NimzzAI/AlyaNav/releases/download/tts-runtime/sherpa-onnx-1.13.3.aar"
+            "https://github.com/PimpinPumpkin/Vela/releases/download/tts-runtime/sherpa-onnx-1.13.3.aar"
           test "$(stat -c%s app/libs/sherpa-onnx-1.13.3.aar)" -gt 50000000
 
       - name: Build release APK
@@ -213,7 +213,7 @@ jobs:
         # proves a release APK was built by this workflow from the commit it names. The release
         # steps copy these files unchanged, so the digests match, and a stable is the nightly's
         # APK. Only on the runs that can publish, and it never holds a release back.
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/canary')
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && (github.ref == 'refs/heads/canary' || github.ref == 'refs/heads/main'))
         continue-on-error: true
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -273,7 +273,8 @@ jobs:
         # turn on "include prereleases"; everyone else keeps tracking the latest stable
         # release, which the weekly promote-stable workflow produces by flipping the
         # newest nightly to a full release (same APK, no rebuild; nothing checks its health).
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        # AlyaNav: a push to main ALSO cuts a normal (non-pre) release, so every push is installable.
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -294,6 +295,9 @@ jobs:
             exit 0
           fi
           VER="0.5.${{ github.run_number }}"
+          # push to main -> a full release (shown as Latest); cron/dispatch -> a nightly prerelease.
+          PRE="--prerelease"; LABEL="Nightly build."; TITLE="AlyaNav $VER nightly"
+          if [ "${{ github.event_name }}" = "push" ]; then PRE=""; LABEL="Release."; TITLE="AlyaNav $VER"; fi
           mapfile -t APKS < <(bash scripts/stage-apks.sh alya-maps "alya-maps-v${VER}.apk")
           # Build the changelog from the commit subjects since the previous release. Our commit
           # subjects are written as plain-language changelog lines, so this reads as real release
@@ -311,15 +315,15 @@ jobs:
           # stables with the same "Alya 0.5.N" title and only the prerelease badge apart, and the
           # in-app What's new dialog shows the body verbatim, so people could not tell which
           # channel they were reading (user 2026-09-21). promote-stable.yml retitles and rewrites.
-          NOTES="$(printf 'Nightly build.\n\nWhat'\''s changed in %s\n\n%s\n\n%s\n' "$VER" "$LOG" "$COMPARE")"
+          NOTES="$(printf '%s\n\nWhat'\''s changed in %s\n\n%s\n\n%s\n' "$LABEL" "$VER" "$LOG" "$COMPARE")"
           source scripts/gh-retry.sh
           publish_nightly() {
             # A try refused half way (release made, an upload refused) is cleared before the next.
             gh release delete "v${VER}" --yes --cleanup-tag 2>/dev/null || true
             gh release create "v${VER}" \
-              --title "Alya $VER nightly" \
+              --title "$TITLE" \
               --target "$GITHUB_SHA" \
-              --prerelease \
+              $PRE \
               --notes "$NOTES" \
               "${APKS[@]}"
           }

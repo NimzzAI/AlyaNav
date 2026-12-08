@@ -1228,7 +1228,7 @@
     <string name="navservice_notif_eta">Arrive %1$s</string>
     <string name="settings_advanced">Advanced</string>
     <string name="settings_advanced_hint">Options most people never need.</string>
-    <string name="settings_about_developer">Developer: Nimzz\nBased on Vela by PimpinPumpkin (GPL-3.0).</string>
+    <string name="settings_about_developer" translatable="false">Developer: Nimzz\nBased on Vela by PimpinPumpkin (GPL-3.0).</string>
     <string name="settings_developer">Developer</string>
     <string name="settings_developer_hint">Tools for demos, screenshots and testing. Turn each off for real use.</string>
     <string name="settings_browse_voices">Browse voices</string>
