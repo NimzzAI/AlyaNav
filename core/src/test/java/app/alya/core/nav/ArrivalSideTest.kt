@@ -1,0 +1,216 @@
+package app.alya.core.nav
+
+import app.alya.core.i18n.NavStringsRegistry
+import app.alya.core.model.LatLng
+import app.alya.core.model.Maneuver
+import app.alya.core.model.ManeuverType
+import app.alya.core.model.Route
+import app.alya.core.model.RouteLeg
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.util.Locale
+
+/** The arrival's side when the router left it out. */
+class ArrivalSideTest {
+    private val lat0 = 38.5449
+    private val lng0 = -121.7405
+    private val mPerDegLng = 111_320.0 * Math.cos(Math.toRadians(lat0))
+    private fun pt(e: Double, n: Double) = LatLng(lat0 + n / 111_320.0, lng0 + e / mPerDegLng)
+
+    @Before fun english() = NavStringsRegistry.setLocale(Locale.US)
+
+    // Due east for 400 m, ending in a bare arrival, as the on-phone router and Google's named line build it.
+    private fun route(side: String? = null): Route {
+        val poly = (0..40).map { pt(it * 10.0, 0.0) }
+        val ms = listOf(
+            Maneuver(ManeuverType.DEPART, "Head east", poly.first(), 400.0, 40.0),
+            Maneuver(ManeuverType.ARRIVE, "You have arrived", poly.last(), 0.0, 0.0, side = side),
+        )
+        return Route(poly, listOf(RouteLeg(400.0, 40.0, null, ms)), 400.0, 40.0, null)
+    }
+
+    /** Every spoken line driving the route east at 10 m/s to the end. */
+    private fun said(r: Route): List<String> {
+        var st = NavState()
+        val out = ArrayList<String>()
+        for (m in generateSequence(0.0) { it + 10.0 }.takeWhile { it <= 400.0 }) {
+            val (s, ev) = NavEngine.update(r, st, pt(m, 0.0), speedMps = 10.0, bearingDeg = 90.0)
+            st = s
+            ev.filterIsInstance<NavEvent.Speak>().forEach { out += it.text }
+            if (st.arrived) break
+        }
+        return out
+    }
+
+    @Test fun `the approach says the side the arrival says`() {
+        val right = said(NavEngine.withArrivalSide(route(), pt(395.0, -25.0)))
+        assertTrue(right.toString(), right.any { it.endsWith("Your destination will be on the right") })
+        assertTrue(right.toString(), right.none { "ahead" in it })
+        assertEquals("Your destination is on the right", right.last())
+        // No side known: the approach stays "ahead" and the arrival is the plain line.
+        val none = said(route())
+        assertTrue(none.toString(), none.any { it.endsWith("You will arrive at your destination") })
+    }
+
+    @Test fun `a pin on the road takes its side from where its address stands`() {
+        val onRoad = pt(400.0, 0.0)
+        assertNull(NavEngine.withArrivalSide(route(), onRoad).maneuvers.last().side)
+        val r = NavEngine.withArrivalSide(route(), onRoad, addressAt = pt(390.0, -35.0))
+        assertEquals("right", r.maneuvers.last().side)
+        assertEquals("Your destination is on the right", said(r).last())
+        // A pin off the road keeps its own side.
+        assertEquals("left", NavEngine.withArrivalSide(route(), pt(400.0, 30.0), addressAt = pt(390.0, -35.0)).maneuvers.last().side)
+    }
+
+    @Test fun `a pin north of an eastbound end is on the left`() {
+        val r = NavEngine.withArrivalSide(route(), pt(400.0, 30.0))
+        assertEquals("left", r.maneuvers.last().side)
+        assertEquals("Your destination is on the left", r.maneuvers.last().instruction)
+        assertEquals("right", NavEngine.withArrivalSide(route(), pt(395.0, -25.0)).maneuvers.last().side)
+    }
+
+    @Test fun `a pin at the curb, 5 m or more off the line, has a side`() {
+        // OSRM's and Valhalla's own limit.
+        assertEquals("right", NavEngine.withArrivalSide(route(), pt(400.0, -6.0)).maneuvers.last().side)
+        assertEquals("left", NavEngine.withArrivalSide(route(), pt(400.0, 6.0)).maneuvers.last().side)
+        val bare = route()
+        assertSame(bare, NavEngine.withArrivalSide(bare, pt(400.0, -4.0)))
+    }
+
+    @Test fun `a router's own side and a pin on the line are left alone`() {
+        val sided = route(side = "right")
+        assertSame(sided, NavEngine.withArrivalSide(sided, pt(400.0, 30.0)))
+        val bare = route()
+        assertSame(bare, NavEngine.withArrivalSide(bare, pt(400.0, 2.0)))
+        assertSame(bare, NavEngine.withArrivalSide(bare, null))
+    }
+
+    /** The lines said driving [path] (east, north in meters; speed m/s; course degrees) to the end. */
+    private fun drive(r: Route, path: List<DoubleArray>): List<String> {
+        var st = NavState()
+        val out = ArrayList<String>()
+        for (p in path) {
+            val (s, ev) = NavEngine.update(r, st, pt(p[0], p[1]), speedMps = p[2], bearingDeg = p[3])
+            st = s
+            ev.filterIsInstance<NavEvent.Speak>().forEach { out += it.text }
+            if (st.arrived) break
+        }
+        assertTrue(out.toString(), st.arrived)
+        return out
+    }
+
+    // Along the route at 10 m/s to 250 m, then 30 m north into the next aisle of the lot.
+    private val intoNextAisle = (0..25).map { doubleArrayOf(it * 10.0, 0.0, 10.0, 90.0) } +
+        listOf(doubleArrayOf(255.0, 15.0, 4.0, 0.0), doubleArrayOf(260.0, 30.0, 4.0, 0.0))
+
+    @Test fun `a car that reaches the destination another way in the zone is not told a side`() {
+        val r = NavEngine.withArrivalSide(route(), pt(395.0, -25.0))
+        // East along the next aisle, 30 m off the line, until it is within 40 m of the end.
+        val said = drive(r, intoNextAisle + (27..39).map { doubleArrayOf(it * 10.0, 30.0, 4.0, 90.0) })
+        assertEquals("You have arrived", said.last())
+        // The same car back on the route's line, moving its way, hears the side again.
+        val back = drive(r, intoNextAisle + listOf(doubleArrayOf(280.0, 15.0, 4.0, 180.0)) +
+            (29..40).map { doubleArrayOf(it * 10.0, 0.0, 5.0, 90.0) })
+        assertEquals("Your destination is on the right", back.last())
+    }
+
+    @Test fun `one fix far off the line near the end does not take the side away`() {
+        val r = NavEngine.withArrivalSide(route(), pt(395.0, -25.0))
+        // A GPS jump 25 m off the line, then slow to the end, too slow for a course to say anything.
+        val said = drive(r, (0..35).map { doubleArrayOf(it * 10.0, 0.0, 10.0, 90.0) } +
+            listOf(doubleArrayOf(355.0, 25.0, 2.0, 90.0)) + (36..40).map { doubleArrayOf(it * 10.0, 0.0, 2.0, 90.0) })
+        assertEquals("Your destination is on the right", said.last())
+    }
+
+    @Test fun `a corner just before the end, read late by the GPS course, keeps the side`() {
+        // East 340 m, then north 60 m to the end; the destination is east of the last stretch.
+        val poly = (0..34).map { pt(it * 10.0, 0.0) } + (1..6).map { pt(340.0, it * 10.0) }
+        val ms = listOf(
+            Maneuver(ManeuverType.DEPART, "Head east", poly.first(), 340.0, 34.0),
+            Maneuver(ManeuverType.TURN_LEFT, "Turn left onto Elm Street", pt(340.0, 0.0), 60.0, 6.0, road = "Elm Street"),
+            Maneuver(ManeuverType.ARRIVE, "You have arrived", poly.last(), 0.0, 0.0),
+        )
+        val r = NavEngine.withArrivalSide(Route(poly, listOf(RouteLeg(400.0, 40.0, null, ms)), 400.0, 40.0, null), pt(355.0, 55.0))
+        assertEquals("right", r.maneuvers.last().side)
+        // Round the corner with the course still 80 degrees off the new stretch, then slow to the end.
+        val said = drive(r, (0..33).map { doubleArrayOf(it * 10.0, 0.0, 10.0, 90.0) } +
+            listOf(doubleArrayOf(339.0, 4.0, 5.0, 45.0), doubleArrayOf(341.0, 12.0, 5.0, 80.0)) +
+            (2..6).map { doubleArrayOf(340.0, it * 10.0, 2.0, 0.0) })
+        assertEquals("Your destination is on the right", said.last())
+    }
+
+    @Test fun `a U-turn in the zone takes the side away`() {
+        val r = NavEngine.withArrivalSide(route(), pt(395.0, -25.0))
+        // East to 345 m, round to face west on the street, and park there, 57 m short of the end.
+        val said = drive(r, (0..34).map { doubleArrayOf(it * 10.0, 0.0, 10.0, 90.0) } +
+            listOf(doubleArrayOf(345.0, 0.0, 6.0, 90.0), doubleArrayOf(348.0, 3.0, 4.0, 30.0), doubleArrayOf(350.0, 6.0, 4.0, 0.0),
+                doubleArrayOf(348.0, 9.0, 4.0, 300.0), doubleArrayOf(344.0, 9.0, 4.0, 270.0)) +
+            List(14) { doubleArrayOf(343.0, 9.0, 0.0, 270.0) })
+        assertEquals("You have arrived", said.last())
+    }
+
+    // East 300 m, then a bare left 60 m north up a driveway to the end, as a router gives a trip
+    // to a house set back from its street.
+    private fun driveway(side: String? = null, road: String? = null, upM: Double = 60.0, turnText: String = "Turn left"): Route {
+        val poly = (0..30).map { pt(it * 10.0, 0.0) } + (1..(upM / 10).toInt()).map { pt(300.0, it * 10.0) }
+        val arrive = if (side == null) "You have arrived" else "Your destination is on the $side"
+        val ms = listOf(
+            Maneuver(ManeuverType.DEPART, "Head east", poly.first(), 300.0, 30.0),
+            Maneuver(ManeuverType.TURN_LEFT, turnText, pt(300.0, 0.0), upM, 12.0, road = road),
+            Maneuver(ManeuverType.ARRIVE, arrive, poly.last(), 0.0, 0.0, side = side),
+        )
+        return Route(poly, listOf(RouteLeg(300.0 + upM, 42.0, null, ms)), 300.0 + upM, 42.0, null)
+    }
+
+    /** Every spoken line driving [r] east then north at 8 m/s to the end. */
+    private fun saidUp(r: Route, upM: Double): List<String> =
+        drive(r, (0..30).map { doubleArrayOf(it * 10.0, 0.0, 8.0, 90.0) } + (1..(upM / 10).toInt()).map { doubleArrayOf(300.0, it * 10.0, 5.0, 0.0) })
+
+    @Test fun `a trip that ends up a driveway says no side, whose pin sits right of the driveway's end`() {
+        val r = NavEngine.withArrivalSide(driveway(), pt(312.0, 58.0))
+        assertNull(r.maneuvers.last().side)
+        val said = saidUp(r, 60.0)
+        assertTrue(said.toString(), said.none { "right" in it && "destination" in it })
+        assertEquals("You have arrived", said.last())
+    }
+
+    @Test fun `a router's own side on the driveway is dropped`() {
+        val r = NavEngine.withArrivalSide(driveway(side = "right"), pt(312.0, 58.0))
+        assertNull(r.maneuvers.last().side)
+        assertTrue(r.maneuvers.last().instruction, "right" !in r.maneuvers.last().instruction)
+    }
+
+    @Test fun `a named last street, a long way in or a parking lot keeps the side`() {
+        val pin = pt(312.0, 58.0)
+        assertEquals("right", NavEngine.withArrivalSide(driveway(road = "Elm Street"), pin).maneuvers.last().side)
+        assertEquals("right", NavEngine.withArrivalSide(driveway(upM = 200.0), pt(312.0, 198.0)).maneuvers.last().side)
+        val lot = NavStringsRegistry.current().intoLot(true)
+        assertEquals("right", NavEngine.withArrivalSide(driveway(turnText = lot), pin).maneuvers.last().side)
+    }
+
+    @Test fun `a side that agrees with the driveway's turn is kept`() {
+        // Turn left up the driveway, the house left of its end: "Turn left. Then your destination will be on the left".
+        assertEquals("left", NavEngine.withArrivalSide(driveway(), pt(288.0, 58.0)).maneuvers.last().side)
+        val sided = driveway(side = "left")
+        assertSame(sided, NavEngine.withArrivalSide(sided, pt(288.0, 58.0)))
+    }
+
+    @Test fun `a side inside a parking lot is kept against the last aisle turn`() {
+        // East 300 m, left into the lot, 60 m north up an aisle, then a bare right 40 m east to the end.
+        val poly = (0..30).map { pt(it * 10.0, 0.0) } + (1..6).map { pt(300.0, it * 10.0) } + (1..4).map { pt(300.0 + it * 10.0, 60.0) }
+        val lot = NavStringsRegistry.current().intoLot(true)
+        val ms = listOf(
+            Maneuver(ManeuverType.DEPART, "Head east", poly.first(), 300.0, 30.0),
+            Maneuver(ManeuverType.TURN_LEFT, lot, pt(300.0, 0.0), 60.0, 12.0),
+            Maneuver(ManeuverType.TURN_RIGHT, "Turn right", pt(300.0, 60.0), 40.0, 8.0),
+            Maneuver(ManeuverType.ARRIVE, "You have arrived", poly.last(), 0.0, 0.0),
+        )
+        val r = Route(poly, listOf(RouteLeg(400.0, 50.0, null, ms)), 400.0, 50.0, null)
+        // The place stands north of the aisle's end: left of the car heading east, across from the right turn.
+        assertEquals("left", NavEngine.withArrivalSide(r, pt(338.0, 75.0)).maneuvers.last().side)
+    }
+}

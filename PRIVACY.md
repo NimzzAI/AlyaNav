@@ -1,0 +1,279 @@
+# AlyaNav - Privacy
+
+What leaves your phone, where it goes, and what does not. Alya asks Google's public web
+endpoints for some things, so Google does see some of your requests, the way it sees a
+logged-out browser's. They are not tied to an account.
+
+## In short
+
+- **Nothing of Google's runs on your phone.** No Play Services, no Google SDK, no account, no
+  API key. Google's public servers answer the app's anonymous requests. That is the design, the
+  same as NewPipe's for YouTube. It is not a claim of zero Google contact.
+- **There is no Alya server.** No backend, no account, no analytics, no crash reporting, no ad
+  SDK. Nothing you do is sent to the project.
+- **Browsing the map does not reach Google, by default.** The businesses you pan past are
+  Alya data: Overture Maps and AllThePlaces, positioned with OpenStreetMap, built in Alya's
+  repository and streamed from its releases, or read from a downloaded region. Settings >
+  Places > "Place icons on the map" is set to **Alya data** out of the box. **Both** adds one
+  Google request each time the map settles, and **Google** asks on every pan.
+- **Alya asks Google directly from your phone** for searching (autocomplete as you type, and
+  the search when you submit), for opening a place (hours, reviews, photos, busy times), for the
+  address of a pin you drop, and for driving routes and their traffic. Google sees your IP
+  address, the search text, the pin, and the map area or the trip's endpoints. It does not see
+  a Google account, and no key labels the traffic as Alya's. The one possible label is a header
+  Android's WebView adds; see below.
+- **One switch turns Google off:** Settings > Privacy > "Use Alya without Google". The first run
+  asks the same question before the map loads. With Google on, the Privacy page lists every
+  smaller switch in one place: reviews, photos, tapped-place lookups, the traffic requests.
+  With the main switch on, search
+  uses OpenStreetMap (the Photon geocoder) and your downloaded regions, routes come from the
+  open routers with no live traffic, and no request goes to a Google host. One exception:
+  opening a shared short link (`maps.app.goo.gl/...`) asks Google's link shortener where it
+  points, once, with no cookies. "Open shared Google Maps links" under the same switch refuses
+  those links.
+- **A few open services** get small, specific requests (map tiles, routing, address lookups,
+  transit boards, terrain). The table lists them.
+- **Your places, history and settings stay on the phone.** There is no cloud sync.
+
+## What each service receives
+
+| Service | When | What it gets |
+|---|---|---|
+| **Alya's own place data** (GitHub releases) | browsing the map with "Alya data" | your IP, and which byte ranges of a file you read, which implies your rough map area |
+| **google.com** (autocomplete) | as you type in the search box, each time you pause, from the second character (the remote settings can move this to the fifth, never earlier) | your IP, the text so far, the map view (center and span), and a cookie that lasts only while Alya runs. When the map shows somewhere 50 km or more from you, a second request centered on your position |
+| **google.com** (search) | every search you submit, and a tap on a place on the map | your IP, the query (for a tap, the place's name), the map view (for a tap, the tapped spot). When you search from inside the view, a second request over about 2.5 km around your position so nearby places rank first. The same short-lived cookie |
+| **google.com** (places on the map) | only with "Place icons on the map" on **Both** (one request after you stop panning) or **Google** (as you pan) | your IP, the map area |
+| **google.com** (place details, photos, reviews) | opening a place | your IP, the place's name and address or Google's id for it, and the Google session cookie (below) |
+| **google.com** (a point's address) | long-pressing to drop a pin, tapping a house number, a building or an unnamed icon, picking a point with "Choose on map", and opening a link that is only a coordinate, when the phone has not looked up the same spot (within about 10 m) in the last 30 days. "Look up dropped pins on Google" (Settings > Privacy) or "Use Alya without Google" turns it off, and the address then comes from the phone or Nominatim | your IP, that one coordinate (as the point and as the center of a map view about 1.5 km tall), and the same short-lived cookie |
+| **google.com** (directions) | planning a driving route, a walking route once, and a cycling route when the bike-lanes setting is off or its routers have no answer | your IP, and the coordinates of the start, the end and any stops. When the end is a place found on Google, its name, address and Google id too. The start is your position when you route from "Your location". Google's answer is the route you drive. A drive is asked twice, the second time with tolls avoided, to show a no-toll route beside a toll one; Settings > Navigation > "No-toll route option" turns the second off |
+| **google.com** (directions, during a drive) | when you leave the route, and every 2 minutes or so for traffic (every 45 seconds or so, a few times, while stuck in traffic the route did not show). The remote settings can move these between every minute and every 10 minutes, and between every 20 seconds and every 2 minutes while stuck, never outside that | your IP, your current position and the destination (with its name, address and Google id when it is a Google place). Settings > Navigation > "Live traffic re-checks while navigating" turns the periodic one off |
+| **google.com** (hidden pages) | the features only a browser engine gets, listed under "The hidden pages" | your IP, the page's address (the place, or a transit trip's endpoints), the Google session cookie, and whatever Google's own page script collects |
+| **google.com / googleapis.com** (Street View) | opening Street View, walking between panoramas, going back in time | your IP, the place's coordinate or a panorama id, then image tile coordinates |
+| **google.com/maps/vt** (traffic layer) | "Live traffic overlay" on (Settings > Map, off by default) | your IP, the tile coordinates in view |
+| **mt1.google.com** (satellite close-ups) | satellite view, zoomed in past where Esri has imagery | your IP, tile coordinates |
+| **maps.app.goo.gl** | opening a shared short Google Maps link | your IP and that link. No cookies |
+| **OpenFreeMap** | viewing the map; starting a drive with "Save the map along the route" on (Settings > Offline maps, on by default); a voice search with Alya's own speech recognizer | your IP, which map tiles you pan over; for a drive, the tiles along its route, all at once; for a voice search, the street tiles within about 3 km of the map's center |
+| **Esri World Imagery** | satellite view (off by default) | your IP, tile coordinates, and the view's bounds (to label the imagery date) |
+| **Photon** (komoot's OpenStreetMap geocoder) | typing text that starts with a house number, and every search with "Use Alya without Google" on | your IP, the typed text, a bias point (the map center or your position) |
+| **OSM Nominatim** | the same moments as a point's address above, when "Use Alya without Google" is on or Google's answer fails or names nothing, and the phone has no house number for the spot: none looked up there in the last 30 days, and none in a downloaded region's addresses | your IP, that one coordinate |
+| **Transitous** (open transit data) | transit stops at street zoom, colored rail lines while "Highlight transit lines" is on, bike-share stations at street zoom while "Bike share" is on (refreshed every minute while Alya is on screen; the remote settings can set this between every 30 seconds and every 10 minutes), every departure board (refreshed every 30 s while open), the real path of a transit trip you expand, transit directions when Google is off or has only a walk for the trip, and each bike route leaving now while the "Bike share" chip is on in the Bike tab | your IP, the map area, a stop's id or coordinate, the trip's two stops, or a transit trip's start and destination. For bike-share trips, the trip's start and end and the area around them |
+| **AWS** (terrain tiles) | hillshade relief | your IP, tile coordinates |
+| **FOSSGIS OSRM** | every route you plan and every reroute | your IP, the start, end and stop coordinates, and during a reroute your position and heading. For a search along a route, your position, points on the route and the places it found, to price the minutes each place adds. Its turn instructions are used wherever its roads match the route. Where Google's route turns at a junction OSRM's route leaves another way, two points 40 m either side of that turn, to check the turn is allowed |
+| **FOSSGIS Valhalla** | a driving route where Google's path and OSRM's differ; a drive with an Avoid switch on when Google gives no route and no downloaded region does; bike routes with "Bike routes prefer bike lanes and quiet streets" on (the default) and no downloaded region | your IP. For a drive, the coordinates along the stretches that differ, to get their street names, or the start and end of an avoiding drive, and two points either side of a turn OSRM finds banned. For a bike route, the start, end and stops. For a GPX track you open, the track's points, once per app session, to match it to the roads |
+| **NDW** (Dutch national road data) | a drive whose route enters the Netherlands, with "Bridge openings" on (the default), then every 5 minutes while a movable bridge is on the route | your IP. A plain file download, the same for everyone |
+| **Overpass** (OpenStreetMap) | only where no baked region file covers the spot: traffic lights and stop signs, the opt-in speed camera layer, and with "Traffic-light guidance" on the lights along a route when its drive starts. When every server refuses, none is asked for a minute | your IP, a bounding box |
+| **raw.githubusercontent.com, api.github.com, GitHub Pages** | at launch (settings file, map fonts), about once a day for the update check, once after an update for the What's new notes | your IP. A plain file download |
+| **nimzzai.github.io/AlyaNav** (Cloudflare Pages) | at launch, only when GitHub does not answer for the settings file | your IP. A plain file download, the same for everyone |
+| **GitHub release files** | downloading regions, voices and app updates, and streaming the place, building and house-number layers as you browse | your IP, and which file or byte range is fetched, which implies your rough map area |
+| **GitHub release files** (toll prices) | at launch, a small manifest, and the toll file when it has a newer version | your IP. The file is the same for everyone |
+| **GitHub release files** (UK fuel prices) | a gas station in the UK shows up in your results or on a place page without a price; at most every 3 hours after that | your IP. The file is the same one nationwide for everyone, so it says only that you looked at a UK gas station |
+
+None of these receives a Google account, a name, a device id or your contacts.
+
+The remote settings (the signed settings file Alya reads at launch) can point the OSRM,
+Valhalla, Transitous and Overpass requests at another server, which then gets what the table
+lists for the service it replaces. They can also turn off the requests to Overpass, Transitous
+and Nominatim, and the open router's route requests.
+
+The signed remote settings can change the address of a Google request, but only to one of the
+Google hosts above: `www.google.com`, `google.com`, `maps.googleapis.com`,
+`streetviewpixels-pa.googleapis.com` or `mt1.google.com`. A settings file that names any other
+host is refused whole.
+
+Settings > Privacy > "Live traffic only when I tap" keeps a planned route on the open routers
+alone until you tap Show traffic on the route list. Until then Google is not asked.
+
+## Google, specifically
+
+Google sees the most. Per request it receives your IP address, the search text or the
+coordinates, the map area, a browser's User-Agent, the consent cookies (`SOCS` / `CONSENT`,
+seeded so the EU consent wall does not block you; they carry no identity) and Google's own
+logged-out session cookie. Alya sends these requests over Cronet, Chrome's network stack.
+
+What Google does not get from Alya:
+
+- **A Google account.** Alya never signs in.
+- **An API key.** Alya's requests are not stamped as coming from an app. The exception is the
+  hidden pages below: Android's WebView adds the app's package name
+  (`X-Requested-With: app.alya`) to every request it makes itself, and apps cannot turn that
+  off. Alya sends those pages' requests over its own network stack instead, which leaves the
+  header off. A request Alya cannot carry that way still has it.
+- **A device id.** What Google keeps is its own session cookie, the same thing any logged-out
+  browser gets. There are two:
+  - Searches, autocomplete and directions carry a cookie that exists only in memory and starts
+    over every time Alya starts.
+  - Opening a place and the hidden pages carry the WebView's cookie, which is kept on disk like
+    a browser's. While a session lasts, Google can link the places opened under it into one
+    history with no name attached. **Settings > Privacy > Google session** starts a new one
+    every week by default, every day, or every time Alya opens, and has a button to start one
+    now.
+
+**The limited view.** Google gives some signed-out sessions, new ones especially, a trimmed
+answer: fewer photos per page, popular times missing, and a "More reviews" button that loads
+nothing. It is decided per session, not per IP address. Alya notices and says so in one line on
+the place sheet and under Settings > Privacy > Google session. It usually lifts by itself.
+Starting a new session rarely helps, because new sessions start out limited, which is why the
+default is a week.
+
+**Compared with the Google Maps app:** there you are normally signed in, so Google ties every
+search, route and stop to your account. With Alya it is closer to `google.com/maps` in a
+private browser window: Google sees the IP and the individual requests and cannot link them to
+an account. Your IP is still visible to Google and to every service in the table. To hide that
+too, run Alya over a VPN or Tor.
+
+| What Google gets | Google Maps app | Google Maps web | Alya |
+| --- | --- | --- | --- |
+| Tied to your Google account | Yes, always signed in | Yes unless incognito | Never. There is no login |
+| A persistent device identifier | Yes (device and ad IDs via Play Services) | Browser cookies | No account, no app key. A logged-out session cookie that Alya replaces weekly by default, and an IP like any website visitor |
+| Your precise GPS position | Continuously while open, plus Location History if enabled | While the tab is open | Never while browsing. Searches send the map area and can ask about a small area around you. A route from your location sends that point. During a drive, reroutes and the optional traffic re-check send your current position |
+| Every pan and zoom of the map | Yes, their servers render the map | Yes | No, with "Place icons on the map" on Alya data (the default). On Both, one places request with the map area after you stop panning |
+| Your searches | Yes, saved to your account history | Yes | The text reaches Google anonymously, as you type and when you search |
+| Place pages you open | Yes | Yes | The lookup reaches Google anonymously, under the session cookie above |
+| Turn-by-turn routes | Yes, full trip telemetry | Yes | Google is asked for the route between two points, and again during the drive for reroutes and the optional traffic re-check. Your GPS trail as a whole never leaves the phone |
+| Saved places, home, work | Stored on their servers | Stored on their servers | Stored only on your phone |
+| Ad profile building | Feeds your ads profile | Feeds your ads profile | Nothing to attach it to |
+| Works with no Google contact at all | No | No | Yes: "Use Alya without Google" online, and downloaded regions offline |
+
+## The hidden pages
+
+Some of Google's data is only served to a real browser engine. For these Alya loads a
+`google.com/maps` page in a hidden, logged-out WebView and reads the result:
+
+- **Reviews:** a place's first reviews, loaded when you scroll to them, and the full-screen
+  reviews page when you open it. Settings > Places > "Show reviews" turns reviews off, and
+  "Load reviews only when I tap" waits for a button.
+- **Photos, as a fallback:** the first photos and each "More photos" page are plain requests.
+  The gallery page, which also carries the Menu tab, is loaded only when those come back empty
+  or cannot page further.
+- **Popular times and missing details:** only when the search reply and a plain follow-up
+  request both came back without them.
+- **Transit directions**, and a run's stop list when the open transit data has none.
+- **Departure boards** where Transitous has no coverage for the stop.
+- **A shared place link that names only Google's place id** (`maps?cid=`), opened in Alya: the
+  page says where the place is.
+
+Settings > Performance > "Load all photos and reviews" (off by default) makes every place you
+open walk its whole gallery and up to 50 reviews, which means more page loads.
+
+This is the one place Google's own JavaScript runs on your phone. It runs with no login, but
+like any browser visit to Google it can set cookies or fingerprint the browser. The page's
+logging pings and ad and analytics requests are answered on the phone and never reach Google.
+The account bar's background calls go out by default; **Settings > Privacy > "Block Google's
+page telemetry"** answers those on the phone too. Nothing Alya shows depends on any of them. If you never open a Google place, transit
+directions, or a board outside Transitous's coverage, no hidden page loads.
+
+**You can see the numbers.** Settings > Privacy > "Requests to Google" counts every request
+Alya sends to Google, today and over the last week, by purpose, including what the hidden pages
+load. It is counted on your phone and sent nowhere. The only Google traffic it cannot see is
+map tiles the map draws itself (the traffic layer and some satellite imagery).
+
+## What stays on your phone
+
+Stored locally and never transmitted:
+
+- Saved places, Home and Work, your lists, saved routes, recently viewed places, recent
+  searches, parking history
+- Settings
+- Downloaded regions and areas
+- Places you opened while online, kept so they open offline ("Keep viewed places for offline")
+- The addresses of spots you dropped a pin on or tapped in the last 30 days (2,000 at most), so
+  the same spot is not looked up twice. They are in the app's cache: Android's Clear cache
+  deletes them, and so do Settings > Privacy > "Clear history" and Settings > Offline maps >
+  "Clear map cache"
+
+Uninstalling the app removes all of it.
+
+**Contacts (off by default).** With Settings > Search > "Search your contacts" on, typing a
+contact's name suggests their saved postal addresses, with the contact's photo and the address
+label from your address book. The contact list is read and matched on the phone; the
+permission is asked when you flip the switch. If you pick a suggestion, the address text is
+looked up as if you had typed it: it goes to Google's search, to Photon with "Use Alya without
+Google" on, or to the downloaded region's address index offline. The result opens under the
+contact's name on this phone only. The name is never sent anywhere.
+
+**Your position.** Alya asks the phone's GPS for its position while the map is open or a
+drive runs. The phone's network location, which on many phones finds you from nearby Wi-Fi and
+cell towers by asking a server run by the phone's maker or location service, is asked only
+until the GPS has a good fix and again when the GPS has had none for 5 seconds (indoors, in a
+tunnel). Alya sends your position to no one for this.
+
+**Saving where you park (off by default).** With Settings > Map > "Save where I park" on, the
+phone works out where the car was left from the location fixes Alya already gets during a drive
+and keeps the spot on the phone, like the P button does. Nothing is sent anywhere. Its option
+"Also when the car's Bluetooth disconnects" asks for two more permissions when you turn it on:
+Nearby devices, to tell a car's Bluetooth from headphones, and location all the time, so that
+when the car's Bluetooth drops with Alya closed, Alya can take one location fix and save the
+spot. Alya uses location in the background for nothing else. Turning the option off stops it;
+Android's settings take the permissions back.
+
+## No tracking
+
+Alya has no analytics, no advertising, no crash reporting, and no telemetry of its own that
+runs without you turning it on. The Google pages Alya loads in hidden WebViews never send their
+logging pings or ad requests. Their account bar's background calls go out by default, and
+Settings > Privacy can block them. The app
+makes network requests only to the services in the table, only when a feature needs them. It is
+GPLv3: every request is in
+[`core/data/google`](core/src/main/java/app/alya/core/data/google),
+[`app/web`](app/src/main/java/app/alya/web) and [`SPEC.md`](SPEC.md).
+
+## Voice search (optional)
+
+The search bar's mic turns speech into a query one of two ways:
+
+- **On your phone.** If you download one of the speech models (Settings > Search; Whisper tiny,
+  about 58 MB, is the default), the mic records into Alya and transcribes on the device. The
+  model is downloaded once from Alya's GitHub releases. The audio is never written to disk and
+  never leaves the phone. Alya asks for the microphone permission the first time you tap the
+  mic.
+- **Another voice app.** With an installed voice-input app (FUTO Voice Input, for example),
+  the mic hands off through Android's speech-recognition intent. That app records the audio.
+  Alya gets the recognized text back and needs no microphone permission for this path.
+
+With neither available, the mic offers to download Alya's own model. Settings > Search turns
+the feature off.
+
+## Diagnostics (off by default)
+
+Settings > Diagnostics > "Share diagnostics" keeps a short local log of what the app did:
+searches, routes computed, parsing failures, navigation events. It exists so you can export it
+and hand it to a developer.
+
+- **Alya uploads nothing.** The log is a small file on your phone. It leaves only when you tap
+  "Export debug session" and choose where to send it.
+- **It can contain** your search terms, the start and end coordinates of routes, a drive's
+  destination name, distance and time, GPS-gap markers, and for the reviews page Google's id
+  for the place and how the page loaded. No account, no contacts, no continuous location trail.
+- **Turning it off deletes the log.** An export rounds coordinates to about 1 km. "Redact
+  places in exports" goes further for a report you mean to post publicly: coordinates round to
+  about 10 km, and searches, destinations, links and place names become `[redacted]`.
+
+## Trip recording
+
+Settings > "Save my trips" is a second switch and more revealing than diagnostics. A new
+install asks on its first screens, with "Save my drives on this phone" and "Delete drives after
+30 days" both on; installs from before October 23, 2026 keep the setting they had, and their
+drives are not deleted until they turn the second switch on under Settings > Diagnostics.
+
+- When on, Alya records the GPS trace of each drive to a file on your phone, so a trip can be
+  replayed later to test turn-by-turn, or attached to a bug report.
+- With "Delete drives after 30 days" on, a drive is deleted 30 days after it ended, checked at
+  every launch and every drive's start.
+- This is your exact movement, the most sensitive thing the app stores. Alya never uploads it.
+  A trace leaves the phone only when you tap Share on a trip and choose where to send it.
+- **Share trims the private ends first, and that is the default button.** "Share trimmed"
+  deletes every recorded point within a distance you pick (200, 400 or 800 m) of the start, the
+  end, the recorded destination, and your Home and Work, along with the trip's name, the
+  destination in the file header, the spoken directions at either end, and the start of the
+  saved route line. Timestamps are rebased to zero. The middle of the drive is kept at full
+  precision, because that is where a bug lives. The dialog shows what it removed, and the first
+  remaining coordinate, before anything leaves the phone. The untrimmed file is behind "Share
+  full trace", and the copy on your phone is never modified.
+- **Several trips at once** (Select trips > Share) go out as one zip, every trip trimmed at one
+  distance. A trip too short to keep anything is left out, never sent untrimmed.
+- Recorded trips have Replay, Share, Rename and Delete in Settings.
+
+There is no traffic-sharing or location-sharing feature. If one is ever added it will need a
+server and a new consent screen, and this file will change the day it ships.
+
+*Something inaccurate here? Open an issue.*

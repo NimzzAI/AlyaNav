@@ -1,0 +1,311 @@
+package app.alya.car.screen
+
+import androidx.car.app.AppManager
+import androidx.car.app.CarContext
+import androidx.car.app.Screen
+import androidx.car.app.model.Action
+import androidx.car.app.model.ActionStrip
+import androidx.car.app.model.CarColor
+import androidx.car.app.model.Template
+import androidx.car.app.navigation.NavigationManager
+import androidx.car.app.navigation.NavigationManagerCallback
+import androidx.car.app.navigation.model.NavigationTemplate
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import app.alya.car.CarMapRenderer
+import app.alya.car.ManeuverMapper
+import app.alya.service.NavigationService
+import kotlinx.coroutines.launch
+
+/** The active-guidance car screen: renders [NavSession] state into a [NavigationTemplate]
+ *  (route map surface + next-maneuver card + destination ETA). Voice already speaks from NavSession.
+ *  The action strip is icon-only: the voice button, which steps on, alerts only and off (its slot
+ *  goes to a titled "Faster -N min" offer when one is pending), and a red end button that stops
+ *  the session. */
+class ActiveNavCarScreen(carContext: CarContext, private val deps: CarDeps) :
+    Screen(carContext), DefaultLifecycleObserver {
+
+    // Leave the nav screen at most once — on arrival OR when nav stops (from here or elsewhere).
+    private var left = false
+
+    private val navManager by lazy { carContext.getCarService(NavigationManager::class.java) }
+    // The host only renders the RoutingInfo turn card once the app DECLARES it is navigating via
+    // NavigationManager.navigationStarted() (the DestinationTravelEstimate shows without it — which
+    // is why the ETA appeared but the next-turn banner never did). navigationStarted/Ended must be
+    // balanced (a second navigationStarted() before navigationEnded() throws), so gate on this flag.
+    private var navDeclared = false
+    private var lastTripKey = ""
+    private var lastTripMs = 0L
+    private var callbackSet = false
+    // The last width rule the turn card took, logged when it changes.
+    private var lastNarrow: Boolean? = null
+
+    init {
+        lifecycle.addObserver(this)
+        // Re-render on each nav-state change (state emits ~1 Hz during guidance); pop when the trip
+        // ends. Voice already announces the arrival, so returning to the landing screen is enough.
+        lifecycleScope.launch {
+            deps.navSession.state.collect { s ->
+                // The host can be gone a moment before this screen is (a car disconnecting). Its
+                // calls then throw, and a throw here ended the app on the phone.
+                try {
+                    if (!left && (s.arrived || !s.navigating)) {
+                        left = true
+                        endNavDeclaration()
+                        screenManager.pop()
+                    } else {
+                        declareNavStartedIfNeeded()
+                        invalidate()
+                    }
+                } catch (e: androidx.car.app.HostException) {
+                    android.util.Log.i("AlyaCar", "car host call failed: ${e.message}")
+                }
+            }
+        }
+    }
+
+    /** Set the required callback (once) and declare navigation started so the host renders the turn
+     *  card. The callback MUST be set before navigationStarted(); the host calls onStopNavigation()
+     *  when it (not the user's End button) wants nav to stop. */
+    private fun declareNavStartedIfNeeded() {
+        if (!callbackSet) {
+            runCatching {
+                navManager.setNavigationManagerCallback(object : NavigationManagerCallback {
+                    override fun onStopNavigation() {
+                        // The host also calls this when the car disconnects, after the session and
+                        // this screen are gone, and that ended the drive on the phone too: a loose
+                        // cable or a wireless dropout stopped guidance. Only a stop while the car is
+                        // connected (another navigation app starting) ends it.
+                        if (!app.alya.car.CarBridge.live || lifecycle.currentState == androidx.lifecycle.Lifecycle.State.DESTROYED) {
+                            android.util.Log.i("AlyaCar", "car left during a drive; the drive goes on")
+                            return
+                        }
+                        stopNav()
+                    }
+                    override fun onAutoDriveEnabled() {}
+                })
+            }.onSuccess { callbackSet = true }
+        }
+        if (callbackSet && !navDeclared && deps.navSession.state.value.navigating) {
+            runCatching { navManager.navigationStarted() }.onSuccess { navDeclared = true }
+        }
+    }
+
+    private fun endNavDeclaration() {
+        if (navDeclared) {
+            runCatching { navManager.navigationEnded() }
+            navDeclared = false
+        }
+    }
+
+    override fun onStart(owner: LifecycleOwner) {
+        // Claim the surface with the SHARED renderer + nav mode (route + puck, follow). Never clear it
+        // on stop and never stop the collector here — the shared renderer lives for the session (a stop
+        // here would race the next screen's start); AlyaCarSession stops it on destroy.
+        val renderer = deps.mapRenderer(carContext)
+        renderer.follow() // nav mode: draws from NavSession.navigating
+        carContext.getCarService(AppManager::class.java).setSurfaceCallback(renderer)
+        renderer.start()
+        // Declare navigation to the host now (nav is active by the time this screen shows) so the
+        // first template already carries a rendered turn card, not just the ETA.
+        declareNavStartedIfNeeded()
+    }
+
+    override fun onDestroy(owner: LifecycleOwner) {
+        // Balance the navigationStarted() declaration if the screen tears down without a terminal
+        // state pass (e.g. the whole car session ends) — leaving it "started" would wedge the host's
+        // nav state for the next session. onDestroy (not onStop) so a transient cover during nav
+        // doesn't prematurely retract the turn card.
+        endNavDeclaration()
+    }
+
+    override fun onGetTemplate(): Template {
+        val s = deps.navSession.state.value
+        val imperial = app.alya.ui.Units.imperial.value
+        val mans = s.route?.maneuvers
+        // Off the route (rerouting, or no signal to reroute with) the card says so, as the phone's
+        // does, and the missed turn shows nowhere: not on the card, nor in the cluster's trip.
+        // Away from a GPX track the card is the way to it at the distance to it (shownStep).
+        val off = app.alya.core.nav.CardSteps.offLine(s.nav)
+        val toTrack = s.nav.toTrackM >= 0.0 && off == null
+        val shown = ManeuverMapper.shownStep(s.nav, mans, s.maneuverText)
+        val next = shown?.first
+        val toNextM = shown?.second ?: s.nav.distanceToNextManeuver
+        // The "then …" junction preview: the step after, past a roundabout's own exit step.
+        val then = if (toTrack) null else mans?.let { it.getOrNull(app.alya.core.nav.CardSteps.next(it, s.nav.stepIndex)) }
+        val thenGap = mans?.let { app.alya.core.nav.CardSteps.gapM(it, s.nav.stepIndex) } ?: 0.0
+
+        // The road you are on, for the cluster (Trip.currentRoad); the car map draws it as a pill.
+        val currentRoad = app.alya.car.CarRoadName.of(s)
+        // Shorter texts for each step's cue (car API 2), and on a narrow map the card leads with the
+        // place: in split screen the host cuts the cue rather than pick a shorter one (issue #1090).
+        val variants = carContext.carAppApiLevel >= 2
+        val mapDp = deps.mapRenderer(carContext).visibleWidthDp()
+        // Lanes and the "then" step from the phone's speed-scaled distance (about 1 km at highway
+        // speed), so the two cards in one car change together.
+        val laneShow = app.alya.core.nav.TurnCard.laneShowM(deps.mapRenderer(carContext).shownSpeedMps())
+        val narrow = ManeuverMapper.narrowCue(mapDp)
+        if (narrow != lastNarrow) {
+            lastNarrow = narrow
+            android.util.Log.i("AlyaCar", "turn card for a $mapDp dp map leads with ${if (narrow) "the place" else "the sentence"}")
+        }
+        val info: androidx.car.app.navigation.model.NavigationTemplate.NavigationInfo =
+            if (s.paused) androidx.car.app.navigation.model.MessageInfo.Builder(carContext.getString(app.alya.R.string.car_paused)).build()
+            else if (off != null) offLineInfo(off, s.nav.backToRoute)
+            else ManeuverMapper.routingInfo(next, then, toNextM, imperial, variants, narrow, thenGap, laneShow)
+        // What the car's card shows, for the recorded drive (TripLog `C`), when it changes.
+        if (next != null && !toTrack) app.alya.diag.CardLog.car(s.route, s.nav.stepIndex, next, then, s.nav.distanceToNextManeuver, narrow, app.alya.ui.CarLanes.on.value, s.paused, thenGap, laneShow)
+        // The grade of the trip ahead, as the phone's bar takes it (TripTraffic).
+        val tripGrade = s.tripTraffic(android.os.SystemClock.elapsedRealtime(), deps.navSession.trafficStale).grade
+        val estimate = ManeuverMapper.destinationEstimate(
+            s.remainingDistance, s.remainingDuration, System.currentTimeMillis(), imperial,
+            traffic = tripGrade,
+        )
+        // With a stop ahead the estimate on screen is the stop's, as on the phone's bar, named
+        // where the host can show a line with it (car API 5).
+        val toStop = s.nextStop
+        val stopName = toStop?.label?.ifBlank { carContext.getString(app.alya.R.string.nav_bar_your_stop) }
+        val stopEstimate = toStop?.let { ManeuverMapper.destinationEstimate(it.distanceM, it.seconds, System.currentTimeMillis(), imperial) }
+        val shownEstimate = toStop?.let {
+            ManeuverMapper.destinationEstimate(
+                it.distanceM, it.seconds, System.currentTimeMillis(), imperial,
+                tripText = if (carContext.carAppApiLevel >= 5) carContext.getString(app.alya.R.string.nav_bar_to_stop, stopName) else null,
+                traffic = tripGrade,
+            )
+        } ?: estimate
+
+        // Feed the host's navigation DATA channel (a Trip), separate from the template's RoutingInfo.
+        // Gearhead logged "No corresponding nav client source / Unable to send navigation status"
+        // without it — on this Honda the turn card appears gated on the Trip data, not just the
+        // template. Best-effort; guarded so a build/host hiccup can't blank the template.
+        // Sent when what it shows has changed, and at most about once a second: the host drops
+        // faster updates ("Rate limiting turn event message"), and the template is rebuilt on
+        // every navigation state, which can be several times a second.
+        val shownStep = ManeuverMapper.carDistance(toNextM, imperial)
+        val tripKey = "$off|$toTrack|${s.nav.stepIndex}|${shownStep.displayDistance}|${shownStep.displayUnit}|" +
+            "${(s.remainingDuration / 60).toInt()}|${(s.remainingDistance / 100).toInt()}|" +
+            "${toStop?.let { (it.seconds / 60).toInt() }}|${toStop?.let { (it.distanceM / 100).toInt() }}|${toStop?.label}|$currentRoad"
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (navDeclared && (next != null || off != null) && tripKey != lastTripKey && nowMs - lastTripMs >= TRIP_MIN_GAP_MS) {
+            lastTripKey = tripKey
+            lastTripMs = nowMs
+            runCatching {
+                val secsToStep = if (s.remainingDistance > 0.0)
+                    s.remainingDuration * (toNextM / s.remainingDistance) else 0.0
+                val trip = androidx.car.app.navigation.model.Trip.Builder()
+                    .apply {
+                        // Off the route the trip is loading: a loading trip carries no step.
+                        if (next == null) setLoading(true)
+                        else addStep(
+                            ManeuverMapper.carStep(next, lanes = toNextM <= laneShow, variants = variants),
+                            ManeuverMapper.stepEstimate(toNextM, secsToStep, System.currentTimeMillis(), imperial),
+                        )
+                    }
+                    .apply { currentRoad?.let { setCurrentRoad(it) } }
+                    // Destinations go in order of arrival: the next stop, then the trip's end.
+                    .apply {
+                        if (stopEstimate != null && stopName != null) addDestination(
+                            androidx.car.app.navigation.model.Destination.Builder().setName(stopName).build(),
+                            stopEstimate,
+                        )
+                    }
+                    .addDestination(
+                        androidx.car.app.navigation.model.Destination.Builder()
+                            .setName(s.destinationLabel.ifBlank { "Destination" })
+                            .build(),
+                        estimate,
+                    )
+                    .build()
+                navManager.updateTrip(trip)
+            }
+        }
+
+        val strip = ActionStrip.Builder()
+        // A faster-route offer (when present) comes first as a tappable "Faster −N min", beside the
+        // voice button, not in its place: while an offer stood, the car had no way to mute (#927).
+        val faster = s.fasterRoute
+        if (faster != null && s.fasterSavingSeconds >= 60) {
+            val mins = app.alya.core.nav.NavSession.savedMinutes(s.fasterSavingSeconds)
+            strip.addAction(
+                Action.Builder()
+                    .setTitle(carContext.getString(app.alya.R.string.car_faster_route, mins))
+                    .setOnClickListener { deps.navSession.acceptFasterRoute(); invalidate() }
+                    .build(),
+            )
+        }
+        // ICONS, NOT TITLES (a real head unit, 2026-09-22): a titled action is drawn as a text
+        // pill ("Mute", "Pause", "End" across the top of the map); every template nav app and
+        // Google's own car UI use round icon buttons, and the icon says what the text said.
+        // The glyph is the mode, and a tap steps On, Alerts only, Off as the phone's does (#842).
+        val voice = deps.voiceGuide
+        val glyph = when {
+            !voice.muted -> app.alya.R.drawable.ic_car_unmute
+            voice.alertsOnly -> app.alya.R.drawable.ic_car_alerts
+            else -> app.alya.R.drawable.ic_car_mute
+        }
+        strip.addAction(
+            carAction(glyph) { app.alya.car.CarVoice.step(carContext, voice); invalidate() },
+        )
+        // Two buttons up here (user 2026-10-15, after a side-by-side with Google's car screen):
+        // mute and end. Pause and the search along the route stay on the phone, where a drive is
+        // paused and stops are added; four round buttons over the map read as clutter on a car.
+        strip.addAction(
+            Action.Builder()
+                .setIcon(carIcon(app.alya.R.drawable.ic_car_close))
+                // A background color is ONLY allowed on a PRIMARY action — without FLAG_PRIMARY the
+                // host throws "Background color can only be set for primary actions" building the strip.
+                .setFlags(Action.FLAG_PRIMARY)
+                .setBackgroundColor(CarColor.RED)
+                .setOnClickListener { stopNav() }
+                .build(),
+        )
+
+        // Map controls: recenter (re-follow the puck) and the overview. The zoom buttons came
+        // with the phone-parity work (#749) and went with the clutter cut above; a pinch zooms
+        // on units that take one, and the drive's zoom follows speed anyway.
+        val mapStrip = ActionStrip.Builder()
+            .addAction(carAction(app.alya.R.drawable.ic_car_recenter) { deps.mapRenderer(carContext).follow() })
+            // Overview: the whole remaining route framed, tap again (or recenter) to follow again.
+            .addAction(carAction(app.alya.R.drawable.ic_car_overview) { deps.mapRenderer(carContext).toggleOverview() })
+            .build()
+
+        return NavigationTemplate.Builder()
+            .setNavigationInfo(info)
+            .setBackgroundColor(ManeuverMapper.TURN_CARD)
+            .setDestinationTravelEstimate(shownEstimate)
+            .setActionStrip(strip.build())
+            .setMapActionStrip(mapStrip)
+            .build()
+    }
+
+    /** The card off the route: the phone card's "Rerouting" or "No signal", the latter with where
+     *  the route is. */
+    private fun offLineInfo(off: app.alya.core.nav.CardSteps.OffLine, back: app.alya.core.nav.BackToRoute?): androidx.car.app.navigation.model.MessageInfo {
+        val title = carContext.getString(
+            if (off == app.alya.core.nav.CardSteps.OffLine.NO_SIGNAL) app.alya.R.string.nav_no_signal else app.alya.R.string.nav_rerouting,
+        ).replaceFirstChar { it.titlecase(java.util.Locale.getDefault()) }
+        return androidx.car.app.navigation.model.MessageInfo.Builder(title)
+            .apply { back?.let { setText(carContext.getString(app.alya.ui.nav.backToRouteRes(it.side), app.alya.ui.formatDistance(it.meters))) } }
+            .build()
+    }
+
+    private fun carIcon(iconRes: Int): androidx.car.app.model.CarIcon =
+        androidx.car.app.model.CarIcon.Builder(
+            androidx.core.graphics.drawable.IconCompat.createWithResource(carContext, iconRes),
+        ).build()
+
+    private fun carAction(iconRes: Int, onClick: () -> Unit): Action =
+        Action.Builder().setIcon(carIcon(iconRes)).setOnClickListener(onClick).build()
+
+    private fun stopNav() {
+        // Only stop — the state collector observes navigating=false and pops once (no double-pop).
+        deps.navSession.stop()
+        runCatching { NavigationService.stop(carContext.applicationContext) }
+    }
+
+    private companion object {
+        /** The least time between two trip updates. Android Auto drops them faster than this. */
+        const val TRIP_MIN_GAP_MS = 1_000L
+    }
+}

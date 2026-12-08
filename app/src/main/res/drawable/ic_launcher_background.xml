@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Alya brand gradient behind the launcher mark: white to light sky blue. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="315"
+        android:startColor="#F4F9FF"
+        android:endColor="#B9D6F2"
+        android:type="linear" />
+</shape>

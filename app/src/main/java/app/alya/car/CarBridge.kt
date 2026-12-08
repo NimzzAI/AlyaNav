@@ -1,0 +1,37 @@
+package app.alya.car
+
+import app.alya.core.data.TrafficControl
+import app.alya.core.model.LatLng
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * What the phone-side nav controller knows and the car screens should show, without the car
+ * reaching into the view model: spoken alerts as one-line toasts, and the corridor furniture
+ * (lights, stop signs, speed cameras) the nav map already draws. A drive started from the car
+ * with the phone UI closed has no controller and gets none of this, which is the same as before.
+ */
+object CarBridge {
+    private val liveFlow = MutableStateFlow(false)
+
+    /** A car session is up ([AlyaCarSession]): the phone's screen stays as the user left it. */
+    var live: Boolean
+        get() = liveFlow.value
+        set(v) { liveFlow.value = v }
+
+    /** [live] as a flow, for the phone side to react when a car session starts or ends. */
+    val liveState: StateFlow<Boolean> get() = liveFlow
+
+    /** One-line messages for a [androidx.car.app.CarToast]: the camera, speeding and closing-soon
+     *  alerts, which were spoken only (a muted car heard nothing). */
+    val toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    fun toast(message: String) { toasts.tryEmit(message) }
+
+    /** Lights and stop signs along the driven route. */
+    val controls = MutableStateFlow<List<TrafficControl>>(emptyList())
+    /** Fixed speed cameras along the driven route. */
+    val speedCameras = MutableStateFlow<List<LatLng>>(emptyList())
+
+    fun clear() { controls.value = emptyList(); speedCameras.value = emptyList() }
+}

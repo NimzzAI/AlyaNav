@@ -1,0 +1,42 @@
+package app.alya.car
+
+import app.alya.core.nav.NavSession
+import app.alya.core.nav.isBareRouteLabel
+import app.alya.core.nav.isHistoricRef
+import app.alya.core.nav.roadLabelAt
+import app.alya.core.nav.routeKey
+import app.alya.core.util.RoadNameShort
+
+/**
+ * The road the car map's pill names during a drive: the phone pill's rule (the road you are on,
+ * following its silent renames, else on an unnamed ramp the road it leads onto), shortened as the
+ * car's turn card is. Null when there is nothing to name.
+ */
+internal class CarRoadName(val text: String, private val fromRef: Boolean) {
+    fun fit(nameRoom: Float, refRoom: Float, measure: (String) -> Float, cutName: () -> String): String? {
+        val width = measure(text)
+        if (width <= nameRoom || (fromRef && width <= refRoom)) return text
+        val parts = text.split('/', ';', ',').map(String::trim)
+        if (!fromRef && parts.none(::isBareRouteLabel)) return cutName().ifEmpty { null }
+        if (width <= refRoom) return text
+        if (isHistoricRef(text) || parts.any { !isBareRouteLabel(it) || routeKey(it) == null }) return null
+        // Close only the family-number gap. I-35 W and I-35W are different signs.
+        fun compact(s: String) = FAMILY_GAP.replace(s, "$1").takeIf { it != s && measure(it) <= refRoom }
+        return compact(text) ?: if (parts.size == 1) null else parts.firstNotNullOfOrNull {
+            if (measure(it) <= refRoom) it else compact(it)
+        }
+    }
+
+    companion object {
+        private val FAMILY_GAP = Regex("""\b([A-Z]{1,2})[ -]+(?=\d)""")
+
+        fun of(s: NavSession.State): String? = forPill(s)?.text
+
+        fun forPill(s: NavSession.State): CarRoadName? {
+            val mans = s.route?.maneuvers ?: return null
+            return roadLabelAt(mans, s.nav.stepIndex, s.nav.distanceToNextManeuver, orNext = true) { label, fromRef ->
+                CarRoadName(RoadNameShort.shorten(label), fromRef)
+            }?.takeIf { it.text.isNotBlank() }
+        }
+    }
+}
