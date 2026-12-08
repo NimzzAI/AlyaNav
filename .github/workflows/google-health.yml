@@ -52,7 +52,7 @@ jobs:
           done
 
       - name: Probe Google
-        run: ./gradlew :core:testDebugUnitTest --tests '*GoogleHealthProbeTest' -DalyaLive=true --rerun-tasks --no-daemon
+        run: bash ./gradlew :core:testDebugUnitTest --tests '*GoogleHealthProbeTest' -DalyaLive=true --rerun-tasks --no-daemon
 
       - name: Report
         if: always()

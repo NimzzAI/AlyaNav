@@ -119,7 +119,7 @@ jobs:
           test "$(stat -c%s core/libs/kxml2-alya.jar)" -gt 10000
 
       - name: Unit tests
-        run: ./gradlew :core:test --no-daemon
+        run: bash ./gradlew :core:test --no-daemon
 
       - name: Check translations
         # Android lint's MissingTranslation doesn't run on assemble/test, so a missed locale
@@ -195,7 +195,7 @@ jobs:
           ALYA_KEYSTORE_PASSWORD: ${{ secrets.ALYA_KEYSTORE_PASSWORD }}
           ALYA_KEY_ALIAS: ${{ secrets.ALYA_KEY_ALIAS }}
         run: >
-          ./gradlew :app:assembleRelease --no-daemon
+          bash ./gradlew :app:assembleRelease --no-daemon
           -PappVersionName=${{ steps.ver.outputs.name }}
           -PappVersionCode=${{ steps.ver.outputs.code }}
           -PmaptilerKey=${{ secrets.MAPTILER_KEY }}

@@ -36,7 +36,7 @@ done
 if [ "$CHECK" = 1 ]; then
   DIR="$(cd "${ARGS[0]:?usage: --check <out dir>}" && pwd)"
   rm -f "$DIR/check.txt"
-  ./gradlew -q :app:testDebugUnitTest --tests 'app.alya.ui.map.MapLayerOrderTest' -DalyaLayerDump="$DIR" >/dev/null 2>&1 || true
+  bash ./gradlew -q :app:testDebugUnitTest --tests 'app.alya.ui.map.MapLayerOrderTest' -DalyaLayerDump="$DIR" >/dev/null 2>&1 || true
   if [ -f "$DIR/check.txt" ]; then cat "$DIR/check.txt"; else echo "no report: run the test by hand to see why"; exit 1; fi
   exit 0
 fi

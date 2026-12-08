@@ -74,7 +74,7 @@ jobs:
       - name: Generate baseline profile
         run: |
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          ./gradlew :app:generateBaselineProfile \
+          bash ./gradlew :app:generateBaselineProfile \
             -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect
 
       - name: Keep the generated profile

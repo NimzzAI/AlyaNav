@@ -10,7 +10,7 @@ osmium tags-filter "$PBF" \
   w/footway=crossing w/cycleway=crossing n/highway=stop,traffic_signals,crossing \
   -o "$DIR/paint-roads.pbf" --overwrite
 osmium export "$DIR/paint-roads.pbf" -f geojsonseq --geometry-types=point,linestring -o "$DIR/paint-roads.geojsonseq" --overwrite
-(cd "$REPO" && ./gradlew -q :core:testDebugUnitTest --tests '*PaintedRoadsBakeTest' \
+(cd "$REPO" && bash ./gradlew -q :core:testDebugUnitTest --tests '*PaintedRoadsBakeTest' \
   -DalyaPaintIn="$DIR/paint-roads.geojsonseq" -DalyaPaintOut="$DIR/paint-marks.geojsonseq" --rerun-tasks)
 grep -o 'PAINTBAKE[^<]*' "$REPO/core/build/test-results/testDebugUnitTest/TEST-app.alya.core.data.PaintedRoadsBakeTest.xml" || true
 tippecanoe -o "$DIR/painted-$NAME.pmtiles" -l paint -z15 -Z15 -P -b 24 --no-feature-limit --no-tile-size-limit \
