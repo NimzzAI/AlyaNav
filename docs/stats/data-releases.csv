@@ -4739,3 +4739,4 @@ snapshot,tag,assets,downloads,kind
 2026-12-07,road-features,463,40545,downloaded
 2026-12-07,tolls,2,18364,downloaded
 2026-12-07,tts-runtime,1,5152,ci
+2026-12-15,cronet-runtime,1,0,downloaded
