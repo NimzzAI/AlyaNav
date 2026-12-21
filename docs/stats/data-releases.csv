@@ -4740,3 +4740,5 @@ snapshot,tag,assets,downloads,kind
 2026-12-07,tolls,2,18364,downloaded
 2026-12-07,tts-runtime,1,5152,ci
 2026-12-15,cronet-runtime,1,0,downloaded
+2026-12-21,cronet-runtime,2,1,downloaded
+2026-12-21,flock-cameras,2,2,downloaded
